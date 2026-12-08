@@ -593,6 +593,7 @@ export class LynxContext implements IContext {
   public isRawInputEnabled(): boolean;
   public measureNativeNode(sign: number, width: number, widthMode: number, height: number, heightMode: number, finalMeasure: boolean): void;
   public alignNativeNode(sign: number, left: number, top: number): void;
+  public setPlatformConfig(config: string): void;
   setRenderer(renderer: LynxTemplateRenderer): void;
   setLynxView(lynxView: LynxView): void;
   getCurrentWindow(): Promise<window.Window> | undefined;
@@ -908,7 +909,7 @@ export type BehaviorRegistryMap = Map<string, Behavior> {
 }
 
 export class BehaviorArgs {
-  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap);
+  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap, genericResourceFetcher: LynxGenericResourceFetcher, mediaResourceFetcher: LynxMediaResourceFetcher);
   createFactory(): BehaviorFactory;
   uiContext: UIContext;
 }

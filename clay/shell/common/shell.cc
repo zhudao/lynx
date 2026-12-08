@@ -1112,12 +1112,13 @@ void Shell::RegisterDrawableImage(
         raster_runner->PostTask([weak_drawable_image, service_manager]() {
           if (auto image = weak_drawable_image.lock()) {
             image->MarkNewFrameAvailable();
-            // Request a new frame from Rasterizer directly.
+            // Recompose a retained scene when only an external image changed.
             clay::Puppet<clay::Owner::kRaster, RasterFrameService>
                 raster_frame_service =
                     service_manager->GetService<RasterFrameService>();
-            raster_frame_service.Act(
-                [](auto& impl) { impl.RequestRasterFrame(); });
+            raster_frame_service.Act([id = image->Id()](auto& impl) {
+              impl.RequestDisplayFrame(id);
+            });
           }
         });
 
@@ -1151,14 +1152,17 @@ size_t Shell::UnreportedFramesCount() const {
   return unreported_timings_.size() / (FrameTiming::kStatisticsCount);
 }
 
-void Shell::OnDrawHardware(bool force_draw) {
+void Shell::OnDrawHardware(bool force_draw,
+                           std::function<void(bool)> completion) {
   TRACE_EVENT("clay", "Shell::OnDrawHardware");
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
   clay::Puppet<clay::Owner::kPlatform, SyncCompositorService>
       sync_compositor_service =
           GetServiceManager()->GetService<SyncCompositorService>();
   sync_compositor_service.Act(
-      [force_draw](auto& impl) { impl.DemandDrawHw(force_draw); });
+      [force_draw, completion = std::move(completion)](auto& impl) mutable {
+        impl.DemandDrawHw(force_draw, std::move(completion));
+      });
 }
 
 double Shell::GetMainDisplayRefreshRate() {
@@ -1217,6 +1221,24 @@ Shell::GetResourceLoaderIntercept() {
   return nullptr;
 }
 
+ScreenshotData Shell::ScreenshotDisplaySceneSync(uint32_t background_color) {
+  Puppet<Owner::kPlatform, PlatformConstService> platform =
+      service_manager_->GetService<PlatformConstService>();
+  if (!platform->IsDisplayCompositorEnabled()) {
+    return {};
+  }
+  ScreenshotData result;
+  rasterizer_service_
+      .ActWithPromise([&result, background_color](auto& service) {
+        if (auto* rasterizer = service.GetRasterizer()) {
+          result = rasterizer->ScreenshotDisplayScene(background_color);
+        }
+        return true;
+      })
+      .get();
+  return result;
+}
+
 ScreenshotData Shell::ScreenshotSync(
     ScreenshotData::ScreenshotType screenshot_type, uint32_t background_color) {
   TRACE_EVENT("clay", "Shell::ScreenshotSync");
@@ -1255,22 +1277,24 @@ ScreenshotData Shell::ScreenshotSync(
           state->promise.set_value(std::move(result));
         };
 
-        if (rasterizer) {
+        std::optional<uint64_t> snapshot_callback_id;
+        if (rasterizer && rasterizer->UsesDisplayCompositor()) {
+          snapshot_callback_id =
+              rasterizer->AddNextFrameSnapshotCallback(on_next_frame);
+        } else if (rasterizer) {
           rasterizer->AddNextFrameCallback(on_next_frame);
         }
 
         raster_task_runner->PostDelayedTask(
-            [state, weak_rasterizer, screenshot_type,
-             background_color]() mutable {
-              if (state->done.exchange(true)) {
-                return;
+            [snapshot_callback_id, weak_rasterizer,
+             on_next_frame = std::move(on_next_frame)]() mutable {
+              if (snapshot_callback_id && weak_rasterizer) {
+                // The timeout completes and removes the pending snapshot.
+                weak_rasterizer->CompleteNextFrameSnapshotCallback(
+                    *snapshot_callback_id);
+              } else {
+                on_next_frame();
               }
-              ScreenshotData result;
-              if (weak_rasterizer) {
-                result = weak_rasterizer->ScreenshotLastLayerTree(
-                    screenshot_type, false, background_color);
-              }
-              state->promise.set_value(std::move(result));
             },
             fml::TimeDelta::FromMilliseconds(kScreenshotTimeoutMs));
 

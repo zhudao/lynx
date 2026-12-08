@@ -30,12 +30,16 @@
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_record.h"
 #include "core/services/timing_handler/timing_constants.h"
+#include "core/shared_data/white_board_tasm_delegate.h"
 #include "core/shell/lynx_shell_builder.h"
 #include "core/shell/testing/mock_native_facade.h"
 #include "core/shell/testing/mock_runner_manufactor.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "platform/embedder/public/capi/lynx_platform_view_capi.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
+
+// Observe the real N-API cleanup hook during shell teardown.
+#include "core/runtime/common/napi/napi_environment.h"
 
 namespace lynx {
 namespace shell {
@@ -232,6 +236,46 @@ class LynxShellTest : public ::testing::Test {
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
 
+TEST_F(LynxShellTest, ReleasesPendingVsyncCallbacksBeforeNapiCleanup) {
+  if (!ENABLE_LEPUSNG_WORKLET) {
+    GTEST_SKIP() << "Worklet N-API is disabled.";
+  }
+  struct ReleaseOrder {
+    std::weak_ptr<int> callback_reference;
+    bool env_cleaned_up = false;
+  } order;
+  shell_->engine_actor_->ActSync([&](auto& engine) {
+    auto* assembler = engine->GetTasm();
+    auto entry = assembler->FindEntry(tasm::DEFAULT_ENTRY_NAME);
+    auto vm = runtime::MTSRuntime::CreateContext(runtime::LepusNGContextType);
+    vm->Initialize();
+    entry->SetVm(vm);
+    entry->SetTemplateAssembler(assembler);
+    vm->RegisterLynx(false);
+    entry->AttachNapiEnvironment();
+    ASSERT_NE(entry->napi_environment(), nullptr);
+    entry->napi_environment()->proxy()->Env().AddCleanupHook(
+        +[](ReleaseOrder* order) {
+          EXPECT_TRUE(order->callback_reference.expired());
+          order->env_cleaned_up = true;
+        },
+        &order);
+
+    auto monitor = std::make_shared<FrameRateTestVSyncMonitor>();
+    monitor->BindToCurrentThread();
+    tasm_mediator_->vsync_monitor_ = monitor;
+    auto ref = std::make_shared<int>(0);
+    order.callback_reference = ref;
+    tasm_mediator_->RequestVsync(
+        1, [ref = std::move(ref)](int64_t, int64_t) { ADD_FAILURE(); });
+    EXPECT_FALSE(order.callback_reference.expired());
+  });
+
+  shell_->Destroy();
+  shell_->engine_actor_->ActSync([](auto&) {});
+  EXPECT_TRUE(order.env_cleaned_up);
+}
+
 TEST_F(LynxShellTest, AudioDownstreamCAPIDeliversFrameAndClearsCallback) {
   AudioTestUIDelegate delegate;
   int callback_count = 0;
@@ -383,6 +427,22 @@ INSTANTIATE_TEST_SUITE_P(
                       base::ThreadStrategyForRendering::MOST_ON_TASM,
                       base::ThreadStrategyForRendering::PART_ON_LAYOUT,
                       base::ThreadStrategyForRendering::MULTI_THREADS));
+
+TEST_F(LynxShellTest, ReattachRebindsWhiteBoardEngineActor) {
+  auto old_actor = shell_->engine_actor_;
+  auto delegate = std::static_pointer_cast<tasm::WhiteBoardTasmDelegate>(
+      old_actor->Impl()->GetTasm()->GetWhiteBoardDelegate());
+  ASSERT_NE(delegate, nullptr);
+  EXPECT_EQ(delegate->engine_actor_.lock(), old_actor);
+
+  LynxEngineWrapper wrapper;
+  wrapper.SetupCore(shell_->GetLogContextSnapshot(), old_actor,
+                    shell_->layout_actor_, shell_->tasm_mediator_,
+                    shell_->layout_mediator_);
+  shell_->ReattachLynxEngineWrapper(&wrapper);
+  ASSERT_NE(shell_->engine_actor_, old_actor);
+  EXPECT_EQ(delegate->engine_actor_.lock(), shell_->engine_actor_);
+}
 
 TEST_F(LynxShellTest, LifecycleControlsElementVsyncOnEngineThread) {
   shell_->engine_actor_->ActSync([](auto& engine) {
