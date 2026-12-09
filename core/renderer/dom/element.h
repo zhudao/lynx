@@ -62,6 +62,9 @@
 #include "core/renderer/utils/base/tasm_constants.h"
 
 namespace lynx {
+namespace css {
+class StyleSheetScope;
+}  // namespace css
 namespace gfx {
 class Matrix44;
 }  // namespace gfx
@@ -355,6 +358,8 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
+  bool HasShadowRoot() const { return shadow_root_ != nullptr; }
+  css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -567,6 +572,7 @@ class Element : public lepus::RefCounted,
   void FiberAddPiperEvent(
       const base::String& type, const base::String& name,
       std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
+  void RestoreSSREventListeners();
 
   /**
    * Element API for adding config.
@@ -1873,6 +1879,13 @@ class Element : public lepus::RefCounted,
   virtual void OnNodeAdded(Element* child);
   virtual void OnNodeRemoved(Element* child);
   virtual void OnEventHandlersChanged(const base::String& name) {}
+  void AddJSEventListener(const std::string& event_name,
+                          const event::EventListener::Options& event_options,
+                          const std::string& handler_name);
+  void AddPiperEventListener(
+      const std::string& event_name,
+      const event::EventListener::Options& event_options,
+      std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
   // Called after layout info for the visited subtree has been updated.
   virtual void OnSubtreeLayoutUpdated(PipelineOptions* options) {}
 
@@ -2396,6 +2409,9 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  std::unique_ptr<css::StyleSheetScope> shadow_root_;
+
+  friend class ElementManager;
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;
