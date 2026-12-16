@@ -37,8 +37,10 @@ class DevtoolPlatformEmbedder
   void Init(devtool::LynxDevToolProxy* proxy,
             const std::shared_ptr<InspectorOwnerEmbedder>& owner);
   void AttachProxy(devtool::LynxDevToolProxy* proxy);
+  bool SyncScreenshotMode(const std::string& mode = "");
 
-  int FindNodeIdForLocation(float x, float y);
+  int FindNodeIdForLocation(float x, float y,
+                            const std::string& screen_shot_mode = "");
 
   void StartCasting(int32_t quality, int32_t max_width, int32_t max_height,
                     const std::string& format);
@@ -68,7 +70,7 @@ class DevtoolPlatformEmbedder
 
   void GetLynxScreenShot();
 
-  void EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input);
+  bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input);
   void EmulateMouse(std::shared_ptr<lynx::devtool::MouseEvent> input);
   void Focus(int node_id);
   void InsertText(const std::string& text);
