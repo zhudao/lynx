@@ -5,7 +5,6 @@ package com.lynx.devtool;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
-import android.content.res.Resources;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.InputEvent;
@@ -16,6 +15,7 @@ import android.widget.Toast;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import com.lynx.debugrouter.DebugRouter;
+import com.lynx.devtool.helper.HostScreencast;
 import com.lynx.devtool.helper.TestbenchDumpFileHelper;
 import com.lynx.devtool.tracing.FrameViewTrace;
 import com.lynx.devtool.utils.ErrorUtils;
@@ -116,6 +116,11 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
   @Override
   public void attach(LynxView lynxView) {
     mLynxView = new WeakReference<>(lynxView);
+    // Replace the application metrics used during preload with the view's window metrics.
+    if (lynxView != null && mRecordID != 0 && getSessionID() > 0) {
+      initRecord();
+    }
+    registerHostScreencastView();
     if (mDevMenu != null) {
       mDevMenu.attach(lynxView);
     }
@@ -193,28 +198,37 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
         if (mDebuggable) {
           DebugRouter.getInstance().enableSingleSession(sessionId);
         }
-        LynxView lynxView = getLynxView();
-        if (sessionId > 0 && lynxView != null) {
-          DebugRouter.getInstance().setSessionIdOfView(lynxView, sessionId);
-        }
       }
+      registerHostScreencastView();
       if (mRecordID != 0) {
         initRecord();
       }
     }
   }
 
-  private void initRecord() {
-    LynxView lynxView = getLynxView();
-    if (lynxView == null || lynxView.getLynxContext() == null) {
+  private void registerHostScreencastView() {
+    if (mLynxDevToolNG == null || mLynxView == null) {
       return;
     }
-    Resources resources = lynxView.getContext().getResources();
-    DisplayMetrics dm = resources.getDisplayMetrics();
-    float screenWidth = dm.widthPixels;
-    float screenHeight = dm.heightPixels;
+    int sessionId = mLynxDevToolNG.getSessionId();
+    LynxView view = getLynxView();
+    // A preloaded session can exist before its view is bound, or be rebound to a new view.
+    if (sessionId > 0 && view != null) {
+      DebugRouter.getInstance().setSessionIdOfView(view, sessionId);
+      HostScreencast.attach(sessionId, view);
+    }
+  }
+
+  private void initRecord() {
+    LynxView lynxView = getLynxView();
+    // A preloaded engine can start and finish recording before a view is attached.
+    Context context = lynxView != null ? lynxView.getContext() : LynxEnv.inst().getAppContext();
+    if (context == null) {
+      return;
+    }
+    DisplayMetrics dm = context.getResources().getDisplayMetrics();
     nativeInitRecorderConfig(
-        "", mLynxDevToolNG.getSessionId(), screenWidth, screenHeight, mRecordID);
+        "", mLynxDevToolNG.getSessionId(), dm.widthPixels, dm.heightPixels, mRecordID);
   }
 
   private void sendConsoleMessage(String text, int level, long timestamp) {
@@ -250,6 +264,7 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
     try {
       stopCasting();
       if (mLynxDevToolNG != null) {
+        HostScreencast.detach(mLynxDevToolNG.getSessionId());
         mLynxDevToolNG.detachToDebug();
         mLynxDevToolNG.destroy();
         mLynxDevToolNG = null;
