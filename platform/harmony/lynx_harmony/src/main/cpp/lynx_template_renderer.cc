@@ -1110,6 +1110,7 @@ napi_value LynxTemplateRenderer::InitGlobalEnv(napi_env env,
     uv_loop_t* loop;
     napi_get_uv_event_loop(env, &loop);
     lynx::base::UIThread::Init(loop);
+    tasm::performance::GlobalMemoryMonitor::GetInstance();
 
     size_t argc = 3;
     napi_value args[3] = {nullptr, nullptr, nullptr};
@@ -2764,6 +2765,11 @@ std::string LynxTemplateRenderer::GetActualScreenshotMode() {
 
 std::vector<float> LynxTemplateRenderer::GetRectToWindow() {
   return ui_delegate_ ? ui_delegate_->GetRectToWindow() : std::vector<float>{};
+}
+
+std::vector<int32_t> LynxTemplateRenderer::GetViewLocationOnScreen() {
+  return ui_delegate_ ? ui_delegate_->GetViewLocationOnScreen()
+                      : std::vector<int32_t>{};
 }
 
 std::vector<float> LynxTemplateRenderer::GetTransformValue(

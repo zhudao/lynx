@@ -18,6 +18,7 @@
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bytecode/android/bytecode_callback.h"
 #include "core/runtime/js/bytecode/js_cache_manager_facade.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/ssr/ssr_type_info.h"
 #include "core/services/timing_handler/timing.h"
@@ -32,6 +33,7 @@ namespace jni {
 bool RegisterJNIForLynxEnv(JNIEnv* env) {
   tasm::Config::InitializeVersion(
       std::to_string(android_get_device_api_level()));
+  tasm::performance::GlobalMemoryMonitor::GetInstance();
   return lynxenv::RegisterNativesImpl(env);
 }
 }  // namespace jni
@@ -43,33 +45,20 @@ jstring GetSSRApiVersion(JNIEnv* env, jobject jcaller) {
   return env->NewStringUTF(lynx::ssr::kSSRCurrentApiVersion);  // NOLINT
 }
 
-void PrepareLynxGlobalPool(JNIEnv* env, jclass jcaller) {
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePool();
-}
-
-void PrepareLynxGlobalPoolByContextType(JNIEnv* env, jclass jcaller,
-                                        jint context_type, jint count) {
+void PrepareLynxGlobalPool(JNIEnv* env, jclass jcaller, jint context_type,
+                           jint count, jboolean sync) {
   if (context_type < lynx::runtime::ContextType::VMContextType ||
       context_type > lynx::runtime::ContextType::RTSNativeContextType) {
-    LOGE("PrepareLynxGlobalPoolByContextType invalid context type: "
-         << context_type);
+    LOGE("PrepareLynxGlobalPool invalid context type: " << context_type);
     return;
   }
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePool(
-      static_cast<lynx::runtime::ContextType>(context_type), count);
-}
-
-void PrepareLynxGlobalPoolByContextTypeOnJavaThread(JNIEnv* env, jclass jcaller,
-                                                    jint context_type,
-                                                    jint count) {
-  if (context_type < lynx::runtime::ContextType::VMContextType ||
-      context_type > lynx::runtime::ContextType::RTSNativeContextType) {
-    LOGE("PrepareLynxGlobalPoolByContextTypeOnJavaThread invalid context type: "
-         << context_type);
-    return;
+  const auto type = static_cast<lynx::runtime::ContextType>(context_type);
+  auto& pool = lynx::tasm::LynxGlobalPool::GetInstance();
+  if (sync == JNI_TRUE) {
+    pool.PreparePoolSync(type, count);
+  } else {
+    pool.PreparePool(type, count);
   }
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePoolSync(
-      static_cast<lynx::runtime::ContextType>(context_type), count);
 }
 
 void SetLocalEnv(JNIEnv* env, jobject jcaller, jstring key, jstring value) {
