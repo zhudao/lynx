@@ -1085,6 +1085,9 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
     interceptor.on('view.created', (v) => {
       seen.push('h2:' + v.viewId);
     });
+    interceptor.on('view.created', (v, secondArg) => {
+      seen.push('h0:' + v.viewId + ':' + typeof secondArg);
+    }, {priority: 'high'});
   )")
                   .success);
   OnRunner(runners_.bts, [] {});
@@ -1092,7 +1095,8 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
 
   RegisterView(302, "https://example.com/new");
   OnRunner(runners_.bts, [] {});
-  EXPECT_EQ(Value(Domain::kBTS, "seen"), "[\"h1:302:undefined\",\"h2:302\"]");
+  EXPECT_EQ(Value(Domain::kBTS, "seen"),
+            R"(["h0:302:undefined","h1:302:undefined","h2:302"])");
 }
 
 TEST_F(ProcessRuntimeTest, ReadyCallbackRunsAfterCommitToolActivatesBootstrap) {
@@ -1173,6 +1177,31 @@ TEST_F(ProcessRuntimeTest, ProviderGenerationAdvancesAcrossToolReplacement) {
   EXPECT_NE(gen1, 0u);
   EXPECT_NE(gen2, 0u);
   EXPECT_NE(gen1, gen2);
+}
+
+TEST_F(ProcessRuntimeTest, BtsJsbMockOmitsUndefinedCallbacks) {
+  InitializeWithInterceptor();
+  auto loaded = Load(R"(
+    interceptor.on('jsb.call', (e, c) =>
+      c.mock({ returnValue: 7, callbacks: undefined }));
+  )");
+  ASSERT_TRUE(loaded.success) << loaded.error;
+
+  OnRunner(runners_.bts, [] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    event.SetProperty("module", lepus::Value("Example"));
+    event.SetProperty("method", lepus::Value("syncCall"));
+    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    auto decision = provider->Dispatch(InterceptKind::kCall, event);
+    ASSERT_FALSE(decision.failed);
+    ASSERT_TRUE(decision.mock.IsTable());
+    EXPECT_EQ(decision.mock.GetProperty("returnValue").Number(), 7);
+    EXPECT_FALSE(decision.mock.Contains("callbacks"));
+  });
 }
 
 }  // namespace
